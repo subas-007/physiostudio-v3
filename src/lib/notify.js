@@ -9,20 +9,19 @@ const { db, getSetting } = require('../db');
 const { fmtDate, fmtTime, toE164 } = require('./util');
 
 const MAX_ATTEMPTS = 3;
-let transporter = null;
+const channels = require('./channels');
 
+// Built per send, so a saved change takes effect immediately.
 function mailer() {
-  if (!process.env.SMTP_HOST) return null;
-  if (!transporter) {
-    transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT || 587),
-      secure: String(process.env.SMTP_SECURE || 'false') === 'true',
-      auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
-      requireTLS: String(process.env.SMTP_SECURE || 'false') !== 'true',
-    });
-  }
-  return transporter;
+  const c = channels.cfg();
+  if (!c.smtp_host) return null;
+  return nodemailer.createTransport({
+    host: c.smtp_host,
+    port: Number(c.smtp_port || 587),
+    secure: String(c.smtp_secure || 'false') === 'true',
+    auth: c.smtp_user ? { user: c.smtp_user, pass: c.smtp_pass } : undefined,
+    requireTLS: String(c.smtp_secure || 'false') !== 'true',
+  });
 }
 
 const DEFAULT_TEMPLATES = {
@@ -86,34 +85,36 @@ function emailHtml(text, v) {
 async function sendEmail(to, subject, text, html) {
   const t = mailer();
   if (!t) return { skipped: true, error: 'SMTP not configured' };
-  const info = await t.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to, subject, text, html });
+  const c = channels.cfg();
+  const info = await t.sendMail({ from: c.mail_from || c.smtp_user, to, subject, text, html });
   return { id: info.messageId };
 }
 
 async function sendWhatsApp(to, kind, text, v) {
-  const provider = (process.env.WHATSAPP_PROVIDER || '').toLowerCase();
+  const c = channels.cfg();
+  const provider = (c.whatsapp_provider || '').toLowerCase();
   const e164 = toE164(to, getSetting('country_code', '977'));
   if (provider === 'meta') {
     // Business-initiated messages need a pre-approved template. Map kind -> template name via env, e.g.
     // WA_TEMPLATE_REMINDER_24H=appointment_reminder (body params: {{1}} name, {{2}} date, {{3}} time, {{4}} therapist)
-    const tpl = process.env[`WA_TEMPLATE_${kind.toUpperCase()}`];
-    const url = `https://graph.facebook.com/${process.env.META_GRAPH_VERSION || 'v21.0'}/${process.env.META_WA_PHONE_NUMBER_ID}/messages`;
+    const tpl = c[`wa_template_${kind}`];
+    const url = `https://graph.facebook.com/${c.meta_graph_version || 'v21.0'}/${c.meta_wa_phone_number_id}/messages`;
     const body = tpl
       ? { messaging_product: 'whatsapp', to: e164.replace('+', ''), type: 'template',
-          template: { name: tpl, language: { code: process.env.WA_TEMPLATE_LANG || 'en' },
+          template: { name: tpl, language: { code: c.wa_template_lang || 'en' },
             components: [{ type: 'body', parameters: [v.name, v.date, v.time, v.therapist].map((t) => ({ type: 'text', text: String(t) })) }] } }
       : { messaging_product: 'whatsapp', to: e164.replace('+', ''), type: 'text', text: { body: text } };
-    const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${process.env.META_WA_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${c.meta_wa_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`Meta WA ${r.status}: ${(j.error && j.error.message) || 'error'}`);
     return { id: j.messages && j.messages[0] && j.messages[0].id };
   }
   if (provider === 'twilio') {
-    const sid = process.env.TWILIO_ACCOUNT_SID;
-    const form = new URLSearchParams({ From: `whatsapp:${process.env.TWILIO_WHATSAPP_FROM}`, To: `whatsapp:${e164}`, Body: text });
+    const sid = c.twilio_account_sid;
+    const form = new URLSearchParams({ From: `whatsapp:${c.twilio_whatsapp_from}`, To: `whatsapp:${e164}`, Body: text });
     const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
       method: 'POST', body: form, signal: AbortSignal.timeout(15000),
-      headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64') },
+      headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${c.twilio_auth_token}`).toString('base64') },
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`Twilio ${r.status}: ${j.message || 'error'}`);

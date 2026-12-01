@@ -16,9 +16,9 @@ router.get('/', requirePerm('appointments.view'), (req, res) => {
   const date = isDate(req.query.date) ? req.query.date : todayStr();
   if (view === 'day') {
     const rows = db.prepare(`SELECT a.*, p.full_name patient_name, p.phone patient_phone, sv.title service_title
-      FROM appointments a JOIN patients p ON p.id=a.patient_id LEFT JOIN services sv ON sv.id=a.service_id
+      FROM appointments a JOIN patients p ON p.id=a.patient_id AND p.is_archived = 0 LEFT JOIN services sv ON sv.id=a.service_id
       WHERE a.date = ? AND a.status != 'cancelled' ORDER BY a.start_time`).all(date);
-    const cols = db.prepare('SELECT id, full_name FROM staff WHERE is_bookable = 1 OR id IN (SELECT staff_id FROM appointments WHERE date = ?) ORDER BY sort_order').all(date);
+    const cols = db.prepare('SELECT id, full_name FROM staff WHERE is_bookable = 1 OR id IN (SELECT staff_id FROM appointments WHERE date = ? AND patient_id NOT IN (SELECT id FROM patients WHERE is_archived = 1)) ORDER BY sort_order').all(date);
     const closed = booking.clinicClosed(date);
     return res.render('admin/appointments-day', { title: 'Schedule', date, rows, cols, closed, prev: addDays(date, -1), next: addDays(date, 1) });
   }
@@ -30,16 +30,16 @@ router.get('/', requirePerm('appointments.view'), (req, res) => {
   if (f.status) { where.push('a.status = ?'); args.push(f.status); }
   if (f.staff_id) { where.push('a.staff_id = ?'); args.push(f.staff_id); }
   if (f.q) { where.push('(p.full_name LIKE ? OR p.phone LIKE ? OR a.ref LIKE ? OR p.patient_code LIKE ?)'); args.push(...Array(4).fill(`%${f.q}%`)); }
-  const total = db.prepare(`SELECT COUNT(*) n FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE ${where.join(' AND ')}`).get(...args).n;
+  const total = db.prepare(`SELECT COUNT(*) n FROM appointments a JOIN patients p ON p.id=a.patient_id AND p.is_archived = 0 WHERE ${where.join(' AND ')}`).get(...args).n;
   const pg = paginate(total, req.query.page, 30);
   const rows = db.prepare(`SELECT a.*, p.full_name patient_name, p.phone patient_phone, s.full_name staff_name, sv.title service_title
-    FROM appointments a JOIN patients p ON p.id=a.patient_id LEFT JOIN staff s ON s.id=a.staff_id LEFT JOIN services sv ON sv.id=a.service_id
+    FROM appointments a JOIN patients p ON p.id=a.patient_id AND p.is_archived = 0 LEFT JOIN staff s ON s.id=a.staff_id LEFT JOIN services sv ON sv.id=a.service_id
     WHERE ${where.join(' AND ')} ORDER BY a.date, a.start_time LIMIT ? OFFSET ?`).all(...args, pg.per, pg.offset);
   res.render('admin/appointments-list', { title: 'Appointments', rows, f, pg, staffList: staff(), STATUSES });
 });
 
 router.get('/new', requirePerm('appointments.manage'), (req, res) => {
-  const patient = /^\d+$/.test(req.query.patient || '') ? db.prepare('SELECT id, full_name, phone, patient_code FROM patients WHERE id = ?').get(req.query.patient) : null;
+  const patient = /^\d+$/.test(req.query.patient || '') ? db.prepare('SELECT id, full_name, phone, patient_code FROM patients WHERE id = ? AND is_archived = 0').get(req.query.patient) : null;
   res.render('admin/appointment-new', { title: 'New appointment', services: services(), staffList: staff(), patient,
     f: { date: isDate(req.query.date) ? req.query.date : todayStr(), staff_id: req.query.staff || '', time: isTime(req.query.time) ? req.query.time : '' } });
 });

@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT,
   full_name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','therapist','receptionist','accountant','patient')),
+  role TEXT NOT NULL CHECK (role IN ('superadmin','admin','therapist','receptionist','accountant','patient')),
   is_active INTEGER NOT NULL DEFAULT 1,
   totp_secret TEXT,
   totp_enabled INTEGER NOT NULL DEFAULT 0,
@@ -393,7 +393,39 @@ CREATE TABLE IF NOT EXISTS slides (
 function ensureColumn(table, column, ddl) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
 }
+// SQLite cannot change a CHECK constraint, so a users table created before the super admin role is rebuilt once.
+function ensureSuperadminRole() {
+  const existing = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  if (!existing || existing.sql.includes("'superadmin'")) return;
+  db.pragma('foreign_keys = OFF');
+  db.transaction(() => {
+    db.exec(`CREATE TABLE users_new (
+      id INTEGER PRIMARY KEY,
+      email TEXT UNIQUE COLLATE NOCASE,
+      phone TEXT,
+      full_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('superadmin','admin','therapist','receptionist','accountant','patient')),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      totp_secret TEXT,
+      totp_enabled INTEGER NOT NULL DEFAULT 0,
+      failed_logins INTEGER NOT NULL DEFAULT 0,
+      locked_until TEXT,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
+      last_login_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    INSERT INTO users_new SELECT * FROM users;
+    DROP TABLE users;
+    ALTER TABLE users_new RENAME TO users;`);
+  })();
+  db.pragma('foreign_keys = ON');
+}
+ensureSuperadminRole();
 ensureColumn('login_tickets', 'patient_sid', 'TEXT');
+for (const [col, ddl] of [['rom', 'TEXT'], ['strength', 'TEXT'], ['special_tests', 'TEXT'], ['posture', 'TEXT'], ['outcome_name', 'TEXT'], ['outcome_score', 'REAL'], ['goals', 'TEXT'], ['frequency', 'TEXT']]) ensureColumn('clinical_notes', col, ddl);
+ensureColumn('invoices', 'discount_pct', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('body_areas', 'blurb', 'TEXT');
 ensureColumn('body_areas', 'service_id', 'INTEGER REFERENCES services(id) ON DELETE SET NULL');
 ensureColumn('body_areas', 'map_key', 'TEXT');

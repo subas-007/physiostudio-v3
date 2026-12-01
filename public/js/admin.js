@@ -53,7 +53,8 @@
         const q = parseFloat($('[data-item-qty]', row).value) || 0, p = parseFloat($('[data-item-price]', row).value) || 0;
         $('[data-item-total]', row).textContent = money(q * p); sub += q * p;
       });
-      const disc = Math.min(sub, parseFloat($('[data-discount]', inv).value) || 0);
+      const pct = Math.min(100, Math.max(0, parseFloat($('[data-discount-pct]', inv).value) || 0));
+      const disc = sub * pct / 100;
       const taxEl = $('[data-tax]', inv); const rate = parseFloat(taxEl.dataset.rate) || 0;
       const tax = (sub - disc) * rate / 100;
       $('[data-subtotal]', inv).textContent = money(sub); taxEl.textContent = money(tax);

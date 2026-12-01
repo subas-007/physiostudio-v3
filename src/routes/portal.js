@@ -11,7 +11,7 @@ const sec = require('../lib/security');
 const router = express.Router();
 router.use(requirePatient);
 router.use((req, res, next) => {
-  req.patient = db.prepare('SELECT * FROM patients WHERE user_id = ?').get(req.user.id);
+  req.patient = db.prepare('SELECT * FROM patients WHERE user_id = ? AND is_archived = 0').get(req.user.id);
   if (!req.patient) return res.render('public/error', { title: 'No patient record', message: 'Your account is not linked to a patient record yet. Please contact reception.' });
   res.locals.patient = req.patient;
   res.locals.layout = 'layouts/portal';

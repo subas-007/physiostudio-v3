@@ -37,7 +37,7 @@ function availableSlots(date, serviceId, staffId = null, { ignoreAppointmentId =
   for (const { id } of staffList) {
     if (db.prepare('SELECT 1 FROM staff_leave WHERE staff_id = ? AND date = ?').get(id, date)) continue;
     const hours = db.prepare('SELECT start_time, end_time FROM staff_hours WHERE staff_id = ? AND weekday = ?').all(id, weekday);
-    const busy = db.prepare(`SELECT start_time, end_time FROM appointments WHERE staff_id = ? AND date = ? AND status IN ${ACTIVE} AND id IS NOT ?`)
+    const busy = db.prepare(`SELECT start_time, end_time FROM appointments WHERE staff_id = ? AND date = ? AND status IN ${ACTIVE} AND id IS NOT ? AND patient_id NOT IN (SELECT id FROM patients WHERE is_archived = 1)`)
       .all(id, date, ignoreAppointmentId).map((a) => [toMin(a.start_time), toMin(a.end_time)]);
     for (const h of hours) {
       const open = toMin(h.start_time), close = toMin(h.end_time);
@@ -82,7 +82,7 @@ const createAppointment = db.transaction((opts) => {
     if (!assigned) {
       // Load-balance: the therapist with the fewest appointments that day.
       assigned = slot.staff
-        .map((id) => ({ id, n: db.prepare(`SELECT COUNT(*) n FROM appointments WHERE staff_id = ? AND date = ? AND status IN ${ACTIVE}`).get(id, date).n }))
+        .map((id) => ({ id, n: db.prepare(`SELECT COUNT(*) n FROM appointments WHERE staff_id = ? AND date = ? AND status IN ${ACTIVE} AND patient_id NOT IN (SELECT id FROM patients WHERE is_archived = 1)`).get(id, date).n }))
         .sort((a, b) => a.n - b.n)[0].id;
     }
   }
@@ -126,7 +126,7 @@ function getAppointment(id) {
       p.patient_code, p.notify_email, p.notify_whatsapp, p.consent_communication,
       s.full_name AS staff_name, sv.title AS service_title, sv.price AS service_price, sv.duration_min, pk.title AS package_title
     FROM appointments a
-    JOIN patients p ON p.id = a.patient_id
+    JOIN patients p ON p.id = a.patient_id AND p.is_archived = 0
     LEFT JOIN staff s ON s.id = a.staff_id
     LEFT JOIN services sv ON sv.id = a.service_id
     LEFT JOIN packages pk ON pk.id = a.package_id
@@ -143,8 +143,8 @@ function patientCanChange(a) {
 /** Find an existing patient by phone/email or create one. */
 function findOrCreatePatient({ full_name, phone, email, whatsapp, gender, date_of_birth, consent_communication }) {
   const digits = String(phone).replace(/\D/g, '').slice(-10);
-  let p = db.prepare("SELECT * FROM patients WHERE substr(replace(replace(replace(phone,'+',''),'-',''),' ',''), -10) = ? AND lower(full_name) = lower(?)").get(digits, full_name);
-  if (!p && email) p = db.prepare('SELECT * FROM patients WHERE email = ? AND lower(full_name) = lower(?)').get(email, full_name);
+  let p = db.prepare("SELECT * FROM patients WHERE substr(replace(replace(replace(phone,'+',''),'-',''),' ',''), -10) = ? AND lower(full_name) = lower(?) AND is_archived = 0").get(digits, full_name);
+  if (!p && email) p = db.prepare('SELECT * FROM patients WHERE email = ? AND lower(full_name) = lower(?) AND is_archived = 0').get(email, full_name);
   if (p) {
     db.prepare("UPDATE patients SET email = COALESCE(NULLIF(?, ''), email), whatsapp = COALESCE(NULLIF(?, ''), whatsapp), updated_at = datetime('now','localtime') WHERE id = ?").run(email || '', whatsapp || '', p.id);
     return db.prepare('SELECT * FROM patients WHERE id = ?').get(p.id);

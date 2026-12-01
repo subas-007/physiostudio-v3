@@ -93,7 +93,7 @@ router.post('/callback', lim(5, 60), (req, res) => {
   const name = clean(req.body.name, 120), phone = clean(req.body.phone, 20), when = clean(req.body.when, 60), topic = clean(req.body.topic, 300);
   if (name.length < 2 || !isPhone(phone)) { req.flash('error', 'Please enter your name and a valid mobile number so we can call you back.'); return res.redirect(back); }
   db.prepare('INSERT INTO messages(name, phone, subject, body) VALUES (?,?,?,?)').run(name, phone, 'Callback request', `Best time: ${when || 'any time'}\n${topic}`);
-  const to = process.env.CLINIC_NOTIFY_EMAIL || getSetting('email');
+  const to = require('../lib/channels').value('clinic_notify_email') || getSetting('email');
   if (to) sendStaffEmail(to, `Callback request: ${name}`, `${name} (${phone}) asked for a call back.\nBest time: ${when || 'any time'}\n${topic}`);
   req.flash('success', `Thanks ${name.split(' ')[0]}, we will call you on ${phone}${when ? ' (' + when + ')' : ''}.`);
   res.redirect(back);
@@ -112,7 +112,7 @@ router.post('/contact', lim(5, 60), async (req, res) => {
   if (f.body.length < 5) errors.push('Please write a message.');
   if (errors.length) return res.status(400).render('public/contact', { title: 'Contact us', f, errors });
   db.prepare('INSERT INTO messages(name,email,phone,subject,body) VALUES (?,?,?,?,?)').run(f.name, f.email, f.phone, f.subject, f.body);
-  const to = process.env.CLINIC_NOTIFY_EMAIL || getSetting('email');
+  const to = require('../lib/channels').value('clinic_notify_email') || getSetting('email');
   if (to) sendStaffEmail(to, `Website enquiry: ${f.subject || f.name}`, `From: ${f.name}\nEmail: ${f.email}\nPhone: ${f.phone}\n\n${f.body}`);
   req.flash('success', 'Thank you! Your message has been sent. We will get back to you soon.');
   res.redirect('/contact');
@@ -121,7 +121,7 @@ router.post('/contact', lim(5, 60), async (req, res) => {
 // ---------- Booking ----------
 router.get(['/book', '/appointment'], (req, res) => {
   let patient = null;
-  if (req.user && req.user.role === 'patient') patient = db.prepare('SELECT * FROM patients WHERE user_id = ?').get(req.user.id);
+  if (req.user && req.user.role === 'patient') patient = db.prepare('SELECT * FROM patients WHERE user_id = ? AND is_archived = 0').get(req.user.id);
   res.render('public/book', {
     title: 'Book an appointment',
     services: bookableServices(), staff: bookableStaff(), patient,
@@ -164,7 +164,7 @@ router.post(['/book', '/appointment'], lim(15, 60), async (req, res) => {
     package_id: /^\d+$/.test(req.body.package_id || '') && db.prepare('SELECT 1 FROM packages WHERE id = ?').get(req.body.package_id) ? req.body.package_id : '',
   };
   if (f.package_id) f.package_title = db.prepare('SELECT title FROM packages WHERE id = ?').get(f.package_id).title;
-  let patient = req.user && req.user.role === 'patient' ? db.prepare('SELECT * FROM patients WHERE user_id = ?').get(req.user.id) : null;
+  let patient = req.user && req.user.role === 'patient' ? db.prepare('SELECT * FROM patients WHERE user_id = ? AND is_archived = 0').get(req.user.id) : null;
   const errors = [];
   if (!/^\d+$/.test(f.service_id)) errors.push('Please choose a service.');
   if (!isDate(f.date) || !isTime(f.time)) errors.push('Please choose a date and an available time.');
@@ -202,14 +202,14 @@ router.post(['/book', '/appointment'], lim(15, 60), async (req, res) => {
 router.get('/book/success/:ref', (req, res, next) => {
   const lb = req.session.lastBooking;
   if (!lb || lb.ref !== req.params.ref) return next();
-  const a = booking.getAppointment(db.prepare('SELECT id FROM appointments WHERE ref = ?').get(lb.ref).id);
+  const a = booking.getAppointment(db.prepare('SELECT id FROM appointments WHERE ref = ? AND patient_id NOT IN (SELECT id FROM patients WHERE is_archived = 1)').get(lb.ref).id);
   res.render('public/book-success', { title: 'Appointment booked', a, manageUrl: `/appointment/manage/${a.ref}?t=${lb.token}` });
 });
 
 // ---------- Guest manage link (token-protected) ----------
 function manageAuth(req) {
   const t = String(req.query.t || req.body.t || '');
-  const a = db.prepare('SELECT id, manage_token_hash FROM appointments WHERE ref = ?').get(String(req.params.ref).slice(0, 20));
+  const a = db.prepare('SELECT id, manage_token_hash FROM appointments WHERE ref = ? AND patient_id NOT IN (SELECT id FROM patients WHERE is_archived = 1)').get(String(req.params.ref).slice(0, 20));
   if (!a || !t || !a.manage_token_hash || !safeEqual(sha256(t), a.manage_token_hash)) return null;
   return { a: booking.getAppointment(a.id), t };
 }
