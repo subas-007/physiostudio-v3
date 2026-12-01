@@ -41,6 +41,9 @@
     <div class="row3"><label>Type<select name="note_type"><option value="progress">Progress</option><option value="initial_assessment">Initial assessment</option><option value="discharge">Discharge</option></select></label>
       <label>Pain (0–10)<input type="number" name="pain_score" min="0" max="10"></label>
       <label>Visit<select name="appointment_id"><option value="">—</option><% appts.filter(a => a.status !== 'cancelled').slice(0, 15).forEach(function(a){ %><option value="<%= a.id %>"><%= a.date %> <%= a.start_time %></option><% }) %></select></label></div>
+<div class="row3"><label>Range of motion<input name="rom"></label><label>Muscle strength<input name="strength"></label><label>Special tests<input name="special_tests"></label></div>
+    <div class="row3"><label>Posture / gait<input name="posture"></label><label>Outcome measure<input name="outcome_name" placeholder="e.g. KOOS, ODI, DASH"></label><label>Outcome score (0–100)<input type="number" name="outcome_score" min="0" max="100" step="0.1"></label></div>
+    <div class="row2"><label>Therapist goals<input name="goals"></label><label>Frequency<input name="frequency" placeholder="e.g. 2x/week for 6 weeks"></label></div>
     <label>S – Subjective <small class="muted">(patient report, history, symptoms)</small><textarea name="subjective" rows="3"></textarea></label>
     <label>O – Objective <small class="muted">(ROM, strength, special tests, observations)</small><textarea name="objective" rows="3"></textarea></label>
     <label>A – Assessment <small class="muted">(clinical impression, progress)</small><textarea name="assessment" rows="3"></textarea></label>
@@ -49,6 +52,14 @@
     <p class="small muted">Signed notes are locked and can only be amended (the original is kept).</p>
   </form>
   <% } %>
+  <section class="card span2"><h2>Progress over time</h2>
+    <% if (!progress.monthly.length) { %><p class="muted">Progress appears once notes record a pain or outcome score.</p><% } else { %>
+    <div class="row2">
+      <table class="lines small"><thead><tr><th>Month</th><th>Notes</th><th>Avg pain</th><th>Avg outcome</th></tr></thead><tbody><% progress.monthly.forEach(function(m){ %><tr><td><%= m.period %></td><td><%= m.n %></td><td><%= m.pain != null ? m.pain : '—' %></td><td><%= m.outcome != null ? m.outcome : '—' %></td></tr><% }) %></tbody></table>
+      <table class="lines small"><thead><tr><th>Week</th><th>Notes</th><th>Avg pain</th><th>Avg outcome</th></tr></thead><tbody><% progress.weekly.forEach(function(w){ %><tr><td><%= w.period %></td><td><%= w.n %></td><td><%= w.pain != null ? w.pain : '—' %></td><td><%= w.outcome != null ? w.outcome : '—' %></td></tr><% }) %></tbody></table>
+    </div>
+    <% } %>
+  </section>
   <section class="<%= can('clinical.write') ? '' : 'span2' %>">
     <% if (!notes.length) { %><div class="card"><p class="muted">No clinical notes yet.</p></div><% } %>
     <% notes.forEach(function(n){ %>
@@ -56,6 +67,7 @@
       <header><strong><%= n.note_type.replace('_',' ') %></strong><% if (n.pain_score != null) { %> · pain <%= n.pain_score %>/10<% } %><span class="muted"> · <%= n.author %> · <%= n.created_at %></span> <%= n.is_locked ? '🔒 signed' : '✎ draft' %><% if (n.amended_from) { %> · <em>amends #<%= n.amended_from %></em><% } %></header>
       <% if (n.is_locked || n.author_id !== user.id) { %>
         <% [['S','subjective'],['O','objective'],['A','assessment'],['P','plan']].forEach(function(k){ if (n[k[1]]) { %><p><b><%= k[0] %>:</b> <span class="pre"><%= n[k[1]] %></span></p><% } }) %>
+        <% [['Range of motion','rom'],['Muscle strength','strength'],['Special tests','special_tests'],['Posture / gait','posture'],['Outcome measure','outcome_name'],['Goals','goals'],['Frequency','frequency']].forEach(function(k){ if (n[k[1]]) { %><p><b><%= k[0] %>:</b> <%= n[k[1]] %></p><% } }) %><% if (n.outcome_score != null) { %><p><b>Outcome score:</b> <%= n.outcome_score %>/100</p><% } %>
         <% if (n.is_locked && can('clinical.write')) { %>
           <details><summary>Add amendment</summary><form method="post" action="/admin/patients/<%= p.id %>/notes" class="form"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="amended_from" value="<%= n.id %>"><input type="hidden" name="note_type" value="<%= n.note_type %>">
             <% ['subjective','objective','assessment','plan'].forEach(function(k){ %><label><%= k %><textarea name="<%= k %>" rows="2"><%= n[k] || '' %></textarea></label><% }) %><button class="btn btn-sm btn-primary" name="sign" value="1">Save amendment</button></form></details>
@@ -63,6 +75,9 @@
       <% } else { %>
         <form method="post" action="/admin/patients/notes/<%= n.id %>/edit" class="form"><input type="hidden" name="_csrf" value="<%= csrf %>">
           <% ['subjective','objective','assessment','plan'].forEach(function(k){ %><label><%= k %><textarea name="<%= k %>" rows="2"><%= n[k] || '' %></textarea></label><% }) %>
+          <div class="row3"><label>Range of motion<input name="rom" value="<%= n.rom || '' %>"></label><label>Muscle strength<input name="strength" value="<%= n.strength || '' %>"></label><label>Special tests<input name="special_tests" value="<%= n.special_tests || '' %>"></label></div>
+          <div class="row3"><label>Posture / gait<input name="posture" value="<%= n.posture || '' %>"></label><label>Outcome measure<input name="outcome_name" value="<%= n.outcome_name || '' %>"></label><label>Outcome score (0–100)<input type="number" name="outcome_score" min="0" max="100" step="0.1" value="<%= n.outcome_score != null ? n.outcome_score : '' %>"></label></div>
+          <div class="row2"><label>Therapist goals<input name="goals" value="<%= n.goals || '' %>"></label><label>Frequency<input name="frequency" value="<%= n.frequency || '' %>"></label></div>
           <div class="btn-row"><button class="btn btn-sm btn-ghost" name="sign" value="0">Update draft</button><button class="btn btn-sm btn-primary" name="sign" value="1">Sign</button></div></form>
       <% } %>
     </article>

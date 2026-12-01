@@ -8,6 +8,18 @@ const sec = require('../../lib/security');
 const { sendStaffEmail } = require('../../lib/notify');
 
 const router = express.Router();
+// Physio assessment and plan fields, stored beside the SOAP sections. Outcome score is 0–100 (e.g. KOOS, ODI).
+const CLINICAL_TEXT = ['rom', 'strength', 'special_tests', 'posture', 'outcome_name', 'goals', 'frequency'];
+function clinicalExtras(body) {
+  const score = body.outcome_score === '' || body.outcome_score == null ? NaN : Number(body.outcome_score);
+  return [...CLINICAL_TEXT.map((k) => clean(body[k], 1000) || null), Number.isNaN(score) ? null : Math.max(0, Math.min(100, score))];
+}
+// Archived patients are invisible in production; only a super admin can open their record (to restore it).
+router.use('/:id', (req, res, next) => {
+  const p = db.prepare('SELECT is_archived FROM patients WHERE id = ?').get(req.params.id);
+  if (p && p.is_archived && req.user.role !== 'superadmin') return res.status(404).render('public/error', { layout: 'layouts/public', title: 'Page not found', message: 'The page you are looking for does not exist or has moved.' });
+  next();
+});
 
 const FIELDS = ['full_name', 'gender', 'date_of_birth', 'phone', 'whatsapp', 'email', 'address', 'occupation', 'emergency_contact_name',
   'emergency_contact_phone', 'referred_by', 'medical_history', 'allergies', 'current_medications'];
@@ -32,7 +44,7 @@ function validate(f) {
 
 router.get('/', requirePerm('patients.view'), (req, res) => {
   const q = clean(req.query.q, 80);
-  const archived = req.query.archived === '1' ? 1 : 0;
+  const archived = req.query.archived === '1' && req.user.role === 'superadmin' ? 1 : 0;
   const where = ['is_archived = ?']; const args = [archived];
   if (q) { where.push('(full_name LIKE ? OR phone LIKE ? OR email LIKE ? OR patient_code LIKE ?)'); args.push(...Array(4).fill(`%${q}%`)); }
   const total = db.prepare(`SELECT COUNT(*) n FROM patients WHERE ${where.join(' AND ')}`).get(...args).n;
@@ -70,9 +82,13 @@ router.get('/:id', requirePerm('patients.view'), (req, res, next) => {
     WHERE patient_id = ? ORDER BY date DESC, start_time DESC`).all(p.id);
   const notes = can(req.user, 'clinical.view')
     ? db.prepare('SELECT n.*, u.full_name author FROM clinical_notes n JOIN users u ON u.id = n.author_id WHERE patient_id = ? ORDER BY n.id DESC').all(p.id) : null;
+  const progress = notes ? {
+    monthly: db.prepare("SELECT strftime('%Y-%m', created_at) AS period, ROUND(AVG(pain_score),1) AS pain, ROUND(AVG(outcome_score),1) AS outcome, COUNT(*) AS n FROM clinical_notes WHERE patient_id = ? GROUP BY period ORDER BY period").all(p.id),
+    weekly: db.prepare("SELECT strftime('%Y-W%W', created_at) AS period, ROUND(AVG(pain_score),1) AS pain, ROUND(AVG(outcome_score),1) AS outcome, COUNT(*) AS n FROM clinical_notes WHERE patient_id = ? GROUP BY period ORDER BY period").all(p.id),
+  } : null;
   const invoices = can(req.user, 'invoices.view') ? db.prepare('SELECT * FROM invoices WHERE patient_id = ? ORDER BY id DESC').all(p.id) : null;
   const balance = invoices ? invoices.filter((i) => ['unpaid', 'partial'].includes(i.status)).reduce((s, i) => s + i.total - i.amount_paid, 0) : 0;
-  res.render('admin/patient', { title: p.full_name, p, appts, notes, invoices, balance, tab: req.query.tab || 'overview' });
+  res.render('admin/patient', { title: p.full_name, p, appts, notes, progress, invoices, balance, tab: req.query.tab || 'overview' });
 });
 
 router.get('/:id/edit', requirePerm('patients.manage'), (req, res, next) => {
@@ -95,7 +111,7 @@ router.post('/:id/edit', requirePerm('patients.manage'), (req, res, next) => {
   res.redirect(`/admin/patients/${p.id}`);
 });
 
-router.post('/:id/archive', requirePerm('patients.manage'), (req, res) => {
+router.post('/:id/archive', requirePerm('records.archive'), (req, res) => {
   const v = req.body.restore === '1' ? 0 : 1;
   db.prepare("UPDATE patients SET is_archived = ?, updated_at=datetime('now','localtime') WHERE id = ?").run(v, req.params.id);
   audit(req, v ? 'patient.archive' : 'patient.restore', 'patient', Number(req.params.id));
@@ -112,10 +128,11 @@ router.post('/:id/notes', requirePerm('clinical.write'), (req, res, next) => {
   const apptId = /^\d+$/.test(req.body.appointment_id || '') && db.prepare('SELECT 1 FROM appointments WHERE id=? AND patient_id=?').get(req.body.appointment_id, p.id) ? Number(req.body.appointment_id) : null;
   const amendedFrom = /^\d+$/.test(req.body.amended_from || '') ? Number(req.body.amended_from) : null;
   const vals = ['subjective', 'objective', 'assessment', 'plan'].map((k) => clean(req.body[k], 6000) || null);
-  if (vals.every((v) => !v)) { req.flash('error', 'Write at least one section of the note.'); return res.redirect(`/admin/patients/${p.id}?tab=clinical`); }
+  const extra = clinicalExtras(req.body);
+  if (vals.every((v) => !v) && extra.every((v) => v == null)) { req.flash('error', 'Write at least one section of the note.'); return res.redirect(`/admin/patients/${p.id}?tab=clinical`); }
   const sign = req.body.sign === '1' ? 1 : 0;
-  const id = db.prepare('INSERT INTO clinical_notes(patient_id, appointment_id, author_id, note_type, pain_score, subjective, objective, assessment, plan, is_locked, amended_from) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .run(p.id, apptId, req.user.id, type, Number.isNaN(pain) ? null : pain, ...vals, sign, amendedFrom).lastInsertRowid;
+  const id = db.prepare('INSERT INTO clinical_notes(patient_id, appointment_id, author_id, note_type, pain_score, subjective, objective, assessment, plan, is_locked, amended_from, rom, strength, special_tests, posture, outcome_name, goals, frequency, outcome_score) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(p.id, apptId, req.user.id, type, Number.isNaN(pain) ? null : pain, ...vals, sign, amendedFrom, ...extra).lastInsertRowid;
   audit(req, amendedFrom ? 'clinical.amend' : 'clinical.create', 'clinical_note', id, { patient: p.id, signed: !!sign });
   req.flash('success', sign ? 'Note saved and signed.' : 'Draft note saved.');
   res.redirect(`/admin/patients/${p.id}?tab=clinical`);
@@ -133,7 +150,7 @@ router.post('/notes/:noteId/edit', requirePerm('clinical.write'), (req, res, nex
   if (!n) return next();
   if (n.is_locked || n.author_id !== req.user.id) { req.flash('error', 'Signed notes cannot be edited – add an amendment instead.'); return res.redirect(`/admin/patients/${n.patient_id}?tab=clinical`); }
   const vals = ['subjective', 'objective', 'assessment', 'plan'].map((k) => clean(req.body[k], 6000) || null);
-  db.prepare('UPDATE clinical_notes SET subjective=?, objective=?, assessment=?, plan=?, is_locked=? WHERE id=?').run(...vals, req.body.sign === '1' ? 1 : 0, n.id);
+  db.prepare('UPDATE clinical_notes SET subjective=?, objective=?, assessment=?, plan=?, rom=?, strength=?, special_tests=?, posture=?, outcome_name=?, goals=?, frequency=?, outcome_score=?, is_locked=? WHERE id=?').run(...vals, ...clinicalExtras(req.body), req.body.sign === '1' ? 1 : 0, n.id);
   audit(req, 'clinical.update_draft', 'clinical_note', n.id);
   res.redirect(`/admin/patients/${n.patient_id}?tab=clinical`);
 });

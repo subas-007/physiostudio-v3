@@ -25,7 +25,7 @@
     <button type="button" class="btn btn-sm btn-ghost" data-add-item>+ Add line</button>
     <div class="totals">
       <div><span>Subtotal</span><strong data-subtotal>0.00</strong></div>
-      <div><label>Discount (Rs.)<input type="number" name="discount" value="0" min="0" step="0.01" data-discount></label></div>
+      <div><label>Discount (%)<input type="number" name="discount_pct" value="0" min="0" max="100" step="0.01" data-discount-pct></label></div>
       <div><span><%= s.tax_label %> <%= s.tax_rate %>%</span><strong data-tax data-rate="<%= s.tax_rate %>">0.00</strong></div>
       <div class="grand"><span>Total</span><strong data-total>0.00</strong></div>
     </div>

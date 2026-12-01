@@ -6,14 +6,23 @@
   <title><%= title ? title + ' | ' + s.clinic_name : s.clinic_name + ', physiotherapy in Kathmandu' %></title>
   <meta name="description" content="<%= metaDescription %>">
   <meta name="theme-color" content="<%= s.brand_color || '#2e3236' %>">
+  <link rel="canonical" href="<%= (baseUrl || '') + path %>">
+  <meta property="og:site_name" content="<%= s.clinic_name %>">
   <meta property="og:title" content="<%= title || s.clinic_name %>">
   <meta property="og:description" content="<%= metaDescription %>">
   <meta property="og:type" content="website">
+  <meta property="og:url" content="<%= (baseUrl || '') + path %>">
+  <meta property="og:image" content="<%= (baseUrl || '') + '/static/img/clinic/treatment-floor.jpg' %>">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="<%= title || s.clinic_name %>">
+  <meta name="twitter:description" content="<%= metaDescription %>">
+  <% if (s.google_verification) { %><meta name="google-site-verification" content="<%= s.google_verification %>"><% } %>
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/site.css">
   <link rel="stylesheet" href="/theme.css">
-  <script type="application/ld+json"><%- JSON.stringify({ '@context': 'https://schema.org', '@type': 'MedicalClinic', name: s.clinic_name, telephone: s.phone_primary, email: s.email, address: s.address, medicalSpecialty: 'Physiotherapy', openingHours: 'Su-Fr 07:00-19:00', url: baseUrl || undefined }).replace(/</g, '\\u003c') %></script>
+  <% const ld = { '@context': 'https://schema.org', '@type': 'MedicalClinic', name: s.clinic_name, description: s.meta_description || undefined, url: baseUrl || undefined, image: (baseUrl || '') + '/static/img/clinic/treatment-floor.jpg', telephone: s.phone_primary, email: s.email, medicalSpecialty: 'Physiotherapy', openingHours: 'Su-Fr 07:00-19:00', areaServed: 'Kathmandu', address: { '@type': 'PostalAddress', streetAddress: s.address, addressLocality: 'Kathmandu', addressCountry: 'NP' }, geo: s.geo_lat && s.geo_lng ? { '@type': 'GeoCoordinates', latitude: Number(s.geo_lat), longitude: Number(s.geo_lng) } : undefined, sameAs: [s.facebook_url, s.instagram_url].filter(Boolean) }; %>
+  <script type="application/ld+json"><%- JSON.stringify(ld).replace(/</g, '\\u003c') %></script>
 </head>
 <body>
   <%- include('../partials/site-header') %>

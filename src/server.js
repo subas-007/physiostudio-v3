@@ -64,7 +64,7 @@ app.use('/uploads', (req, res) => {
   res.status(404).end();
 });
 app.get('/favicon.ico', (req, res) => res.redirect(301, '/static/img/favicon.svg'));
-app.get('/robots.txt', (req, res) => res.type('text').send(`User-agent: *\nDisallow: /admin\nDisallow: /portal\nDisallow: /appointment/manage\nSitemap: ${(process.env.BASE_URL || '').replace(/\/$/, '')}/sitemap.xml\n`));
+app.get('/robots.txt', (req, res) => res.type('text').send(`User-agent: *\nDisallow: /admin\nDisallow: /portal\nDisallow: /appointment/manage\nDisallow: /login\nDisallow: /staff\nDisallow: /register\nSitemap: ${(process.env.BASE_URL || '').replace(/\/$/, '')}/sitemap.xml\n`));
 
 app.use(express.urlencoded({ extended: false, limit: '200kb', parameterLimit: 300 }));
 app.use(express.json({ limit: '100kb' }));

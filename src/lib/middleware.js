@@ -64,7 +64,7 @@ function csrf(req, res, next) {
 }
 
 // ---------- Authorization ----------
-const STAFF_ROLES = ['admin', 'therapist', 'receptionist', 'accountant'];
+const STAFF_ROLES = ['superadmin', 'admin', 'therapist', 'receptionist', 'accountant'];
 
 /** Permission matrix (least privilege). */
 const PERMS = {
@@ -85,8 +85,9 @@ const PERMS = {
   'settings.manage':       ['admin'],
   'audit.view':            ['admin'],
   'notifications.view':    ['admin', 'receptionist'],
+  'records.archive':       [],
 };
-const can = (user, perm) => !!user && (PERMS[perm] || []).includes(user.role);
+const can = (user, perm) => !!user && (user.role === 'superadmin' || (PERMS[perm] || []).includes(user.role));
 
 function requireStaff(req, res, next) {
   if (!req.user) {

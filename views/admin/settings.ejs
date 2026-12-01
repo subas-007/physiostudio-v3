@@ -2,8 +2,52 @@
 <div class="card status-row">
   <span>Email (SMTP): <strong class="<%= channels.smtp ? 'ok-text' : 'bad-text' %>"><%= channels.smtp ? 'configured' : 'not configured' %></strong></span>
   <span>WhatsApp: <strong class="<%= channels.wa ? 'ok-text' : 'bad-text' %>"><%= channels.wa ? channels.wa : 'not configured' %></strong></span>
-  <small class="muted">Channel credentials live in the server's <code>.env</code> file, not in the database.</small>
+  <small class="muted">Email and WhatsApp are set by the super admin below; the server's <code>.env</code> file is the fallback.</small>
 </div>
+<% if (user.role === 'superadmin') { %>
+<form method="post" action="/admin/settings/channels?_csrf=<%= csrf %>" class="card form">
+  <fieldset><legend>Email &amp; WhatsApp (super admin)</legend>
+  <p class="small muted">Saved here, not in the server's .env file. Passwords and tokens are encrypted and never shown again: leave a secret field blank to keep the saved one.</p>
+  <div class="row3">
+    <label>SMTP host<input name="smtp_host" value="<%= chan.smtp_host %>"></label>
+    <label>SMTP port<input name="smtp_port" value="<%= chan.smtp_port %>"></label>
+    <label>SSL/TLS (true or false)<input name="smtp_secure" value="<%= chan.smtp_secure %>"></label>
+  </div>
+  <div class="row3">
+    <label>SMTP user<input name="smtp_user" value="<%= chan.smtp_user %>"></label>
+    <label>SMTP password <small class="muted"><%= secretSet.smtp_pass ? '(saved)' : '(not set)' %></small><input type="password" name="smtp_pass" autocomplete="new-password"></label>
+    <label>From address<input name="mail_from" value="<%= chan.mail_from %>"></label>
+  </div>
+  <label>Contact-form alerts go to<input name="clinic_notify_email" value="<%= chan.clinic_notify_email %>"></label>
+  <div class="row3">
+    <label>WhatsApp provider<select name="whatsapp_provider"><option value="">None</option><option value="meta" <%= chan.whatsapp_provider === 'meta' ? 'selected' : '' %>>Meta Cloud API</option><option value="twilio" <%= chan.whatsapp_provider === 'twilio' ? 'selected' : '' %>>Twilio</option></select></label>
+    <label>Meta phone number ID<input name="meta_wa_phone_number_id" value="<%= chan.meta_wa_phone_number_id %>"></label>
+    <label>Meta access token <small class="muted"><%= secretSet.meta_wa_token ? '(saved)' : '(not set)' %></small><input type="password" name="meta_wa_token" autocomplete="new-password"></label>
+  </div>
+  <div class="row3">
+    <label>Graph API version<input name="meta_graph_version" value="<%= chan.meta_graph_version %>"></label>
+    <label>Template language<input name="wa_template_lang" value="<%= chan.wa_template_lang %>"></label>
+    <label>Twilio account SID<input name="twilio_account_sid" value="<%= chan.twilio_account_sid %>"></label>
+  </div>
+  <div class="row3">
+    <label>Twilio auth token <small class="muted"><%= secretSet.twilio_auth_token ? '(saved)' : '(not set)' %></small><input type="password" name="twilio_auth_token" autocomplete="new-password"></label>
+    <label>Twilio WhatsApp sender<input name="twilio_whatsapp_from" value="<%= chan.twilio_whatsapp_from %>"></label>
+  </div>
+  <p class="small muted">Approved Meta template names (leave blank to send plain text):</p>
+  <div class="row3">
+    <label>Confirmed<input name="wa_template_confirmed" value="<%= chan.wa_template_confirmed %>"></label>
+    <label>Reminder 24 h<input name="wa_template_reminder_24h" value="<%= chan.wa_template_reminder_24h %>"></label>
+    <label>Reminder 2 h<input name="wa_template_reminder_2h" value="<%= chan.wa_template_reminder_2h %>"></label>
+  </div>
+  <div class="row3">
+    <label>Rescheduled<input name="wa_template_rescheduled" value="<%= chan.wa_template_rescheduled %>"></label>
+    <label>Cancelled<input name="wa_template_cancelled" value="<%= chan.wa_template_cancelled %>"></label>
+    <label>Booking received<input name="wa_template_booking_received" value="<%= chan.wa_template_booking_received %>"></label>
+  </div>
+  <button class="btn btn-primary">Save email &amp; WhatsApp settings</button>
+  </fieldset>
+</form>
+<% } %>
 <form method="post" action="/admin/settings/logo?_csrf=<%= csrf %>" enctype="multipart/form-data" class="card form">
   <fieldset><legend>Logo</legend>
     <% if (s.logo) { %><p class="logo-current"><img src="<%= s.logo %>" alt="Current logo" height="64"></p><% } %>

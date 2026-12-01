@@ -8,25 +8,36 @@ const { clean, isEmail, isDate, paginate } = require('../../lib/util');
 const sec = require('../../lib/security');
 const notify = require('../../lib/notify');
 const { runReminders } = require('../../lib/scheduler');
+const channels = require('../../lib/channels');
 const { memory, saveImage } = require('../../lib/upload');
 
 const router = express.Router();
-const ROLES = ['admin', 'therapist', 'receptionist', 'accountant'];
+const ROLES = ['superadmin', 'admin', 'therapist', 'receptionist', 'accountant'];
+/** Roles the signed-in user may give. Only a super admin may grant or hold the super admin role. */
+const assignableRoles = (user) => (user.role === 'superadmin' ? ROLES : ROLES.filter((r) => r !== 'superadmin'));
+/** A super admin account is invisible to everyone except other super admins. */
+const hiddenFrom = (user, role) => role === 'superadmin' && user.role !== 'superadmin';
+// Any request about one user goes through this first: a hidden account answers "not found".
+router.use('/users/:id', (req, res, next) => {
+  const target = db.prepare('SELECT role FROM users WHERE id = ?').get(req.params.id);
+  if (target && hiddenFrom(req.user, target.role)) return res.status(404).render('public/error', { layout: 'layouts/public', title: 'Page not found', message: 'The page you are looking for does not exist or has moved.' });
+  next();
+});
 
 // =============== Users ===============
 router.get('/users', requirePerm('users.manage'), (req, res) => {
-  const rows = db.prepare(`SELECT u.*, s.full_name staff_profile FROM users u LEFT JOIN staff s ON s.user_id = u.id WHERE u.role != 'patient' ORDER BY u.is_active DESC, u.full_name`).all();
+  const rows = db.prepare(`SELECT u.*, s.full_name staff_profile FROM users u LEFT JOIN staff s ON s.user_id = u.id WHERE u.role != 'patient'${req.user.role === 'superadmin' ? '' : " AND u.role != 'superadmin'"} ORDER BY u.is_active DESC, u.full_name`).all();
   const patientAccounts = db.prepare("SELECT COUNT(*) n FROM users WHERE role='patient'").get().n;
   res.render('admin/users', { title: 'Staff users', rows, patientAccounts });
 });
-router.get('/users/new', requirePerm('users.manage'), (req, res) => res.render('admin/user-form', { title: 'New staff user', f: { role: 'receptionist', is_active: 1 }, ROLES, staffProfiles: staffProfiles(null), isNew: true }));
+router.get('/users/new', requirePerm('users.manage'), (req, res) => res.render('admin/user-form', { title: 'New staff user', f: { role: 'receptionist', is_active: 1 }, ROLES: assignableRoles(req.user), staffProfiles: staffProfiles(null), isNew: true }));
 router.post('/users/new', requirePerm('users.manage'), (req, res) => {
-  const f = { full_name: clean(req.body.full_name, 120), email: clean(req.body.email, 190).toLowerCase(), phone: clean(req.body.phone, 20), role: ROLES.includes(req.body.role) ? req.body.role : 'receptionist', staff_id: clean(req.body.staff_id, 10) };
+  const f = { full_name: clean(req.body.full_name, 120), email: clean(req.body.email, 190).toLowerCase(), phone: clean(req.body.phone, 20), role: assignableRoles(req.user).includes(req.body.role) ? req.body.role : 'receptionist', staff_id: clean(req.body.staff_id, 10) };
   const errors = [];
   if (f.full_name.length < 2) errors.push('Name is required.');
   if (!isEmail(f.email)) errors.push('A valid email is required.');
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(f.email)) errors.push('That email is already in use.');
-  if (errors.length) return res.status(400).render('admin/user-form', { title: 'New staff user', f, ROLES, staffProfiles: staffProfiles(null), isNew: true, errors });
+  if (errors.length) return res.status(400).render('admin/user-form', { title: 'New staff user', f, ROLES: assignableRoles(req.user), staffProfiles: staffProfiles(null), isNew: true, errors });
   const temp = tempPassword();
   const id = db.prepare('INSERT INTO users(email, phone, full_name, password_hash, role, must_change_password) VALUES (?,?,?,?,?,1)').run(f.email, f.phone || null, f.full_name, sec.hashPassword(temp), f.role).lastInsertRowid;
   linkStaff(id, f.staff_id);
@@ -39,15 +50,16 @@ router.get('/users/:id', requirePerm('users.manage'), (req, res, next) => {
   if (!f) return next();
   const secret = req.session.oneTimeSecret; delete req.session.oneTimeSecret;
   const activity = db.prepare('SELECT * FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 25').all(f.id);
-  res.render('admin/user-form', { title: f.full_name, f, ROLES, staffProfiles: staffProfiles(f.id), isNew: false, secret, activity });
+  res.render('admin/user-form', { title: f.full_name, f, ROLES: assignableRoles(req.user), staffProfiles: staffProfiles(f.id), isNew: false, secret, activity });
 });
 router.post('/users/:id', requirePerm('users.manage'), (req, res, next) => {
   const u = db.prepare("SELECT * FROM users WHERE id = ? AND role != 'patient'").get(req.params.id);
   if (!u) return next();
-  const role = ROLES.includes(req.body.role) ? req.body.role : u.role;
+  const role = assignableRoles(req.user).includes(req.body.role) ? req.body.role : u.role;
   const active = req.body.is_active ? 1 : 0;
-  if (u.id === req.user.id && (role !== 'admin' || !active)) { req.flash('error', 'You cannot demote or deactivate your own account.'); return res.redirect(`/admin/users/${u.id}`); }
+  if (u.id === req.user.id && (role !== u.role || !active)) { req.flash('error', 'You cannot demote or deactivate your own account.'); return res.redirect(`/admin/users/${u.id}`); }
   if (u.role === 'admin' && (role !== 'admin' || !active) && db.prepare("SELECT COUNT(*) n FROM users WHERE role='admin' AND is_active=1").get().n <= 1) { req.flash('error', 'At least one active admin is required.'); return res.redirect(`/admin/users/${u.id}`); }
+  if (u.role === 'superadmin' && (role !== 'superadmin' || !active) && db.prepare("SELECT COUNT(*) n FROM users WHERE role='superadmin' AND is_active=1").get().n <= 1) { req.flash('error', 'At least one active super admin is required.'); return res.redirect(`/admin/users/${u.id}`); }
   db.prepare("UPDATE users SET full_name=?, phone=?, role=?, is_active=?, updated_at=datetime('now','localtime') WHERE id=?").run(clean(req.body.full_name, 120) || u.full_name, clean(req.body.phone, 20) || null, role, active, u.id);
   linkStaff(u.id, clean(req.body.staff_id, 10));
   if (!active) killSessions(u.id);
@@ -92,6 +104,7 @@ const SETTING_GROUPS = [
     ['whatsapp_number', 'WhatsApp number (click-to-chat button)'], ['email', 'Public email'], ['address', 'Address'], ['hours_text', 'Opening hours text'],
     ['map_query', 'Google Maps search text'], ['facebook_url', 'Facebook URL'], ['instagram_url', 'Instagram URL'], ['tiktok_url', 'TikTok URL'],
     ['brand_color', 'Brand colour (#hex)'], ['accent_color', 'Accent colour (#hex)'], ['meta_description', 'SEO description', 'textarea'],
+    ['geo_lat', 'Latitude of the clinic (decimal, e.g. 27.7172)'], ['geo_lng', 'Longitude of the clinic (decimal, e.g. 85.3240)'], ['google_verification', 'Google Search Console verification code (optional)'],
   ]],
   ['Announcement bar', [
     ['announcement_enabled', 'Show the announcement bar at the top of every page', 'bool'], ['announcement_text', 'Announcement text'],
@@ -113,7 +126,9 @@ const SETTING_GROUPS = [
   ['Security', [['require_staff_2fa', 'Require two-factor authentication for all staff', 'bool']]],
 ];
 router.get('/settings', requirePerm('settings.manage'), (req, res) => {
-  res.render('admin/settings', { title: 'Settings', groups: SETTING_GROUPS, channels: { smtp: !!process.env.SMTP_HOST, wa: process.env.WHATSAPP_PROVIDER || '' } });
+  const chan = Object.fromEntries(Object.keys(channels.FIELDS).map((f) => [f, channels.SECRETS.has(f) ? '' : channels.value(f)]));
+  const secretSet = Object.fromEntries([...channels.SECRETS].map((f) => [f, !!channels.value(f)]));
+  res.render('admin/settings', { title: 'Settings', groups: SETTING_GROUPS, chan, secretSet, channels: { smtp: !!channels.value('smtp_host'), wa: channels.value('whatsapp_provider') } });
 });
 router.post('/settings', requirePerm('settings.manage'), (req, res) => {
   const changed = [];
@@ -122,6 +137,7 @@ router.post('/settings', requirePerm('settings.manage'), (req, res) => {
     if (['brand_color', 'accent_color'].includes(key) && !/^#[0-9a-fA-F]{6}$/.test(v)) continue;
     if (['slot_step_min', 'booking_lead_min', 'booking_horizon_days', 'cancel_cutoff_hours', 'tax_rate'].includes(key) && !/^\d+(\.\d+)?$/.test(v)) continue;
     if (key === 'fy_start_mmdd' && !/^\d{2}-\d{2}$/.test(v)) continue;
+    if (['geo_lat', 'geo_lng'].includes(key) && v && !/^-?\d+(\.\d+)?$/.test(v)) continue;
     if (/_url$/.test(key) && v && !/^https:\/\//.test(v)) continue;
     if (key === 'announcement_link' && v && !/^\/(?!\/)|^https:\/\//.test(v)) continue;
     if (key === 'announcement_until' && v && !isDate(v)) continue;
@@ -141,6 +157,24 @@ router.post('/settings/logo', requirePerm('settings.manage'), memory.single('log
     audit(req, 'settings.logo_update', 'settings', null, { path: p });
     req.flash('success', 'Logo updated.');
   } catch (e) { if (!e.userMessage) throw e; req.flash('error', e.userMessage); }
+  res.redirect('/admin/settings');
+});
+// Email and WhatsApp credentials: super admin only. Secrets are encrypted and never shown again.
+router.post('/settings/channels', (req, res) => {
+  if (req.user.role !== 'superadmin') return res.status(403).render('admin/forbidden', { layout: 'layouts/admin', title: 'Not allowed', perm: 'superadmin' });
+  const changed = [];
+  for (const field of Object.keys(channels.FIELDS)) {
+    if (!(field in req.body)) continue;
+    const raw = clean(req.body[field], 300);
+    if (channels.SECRETS.has(field) && !raw) continue;
+    if (field === 'whatsapp_provider' && !['', 'meta', 'twilio'].includes(raw)) continue;
+    if (field === 'smtp_port' && raw && !/^\d{1,5}$/.test(raw)) continue;
+    if (field === 'smtp_secure' && raw && !['true', 'false'].includes(raw)) continue;
+    channels.save(field, raw);
+    changed.push(field);
+  }
+  audit(req, 'settings.channels_update', 'settings', null, { fields: changed }); // field names only, never values
+  req.flash('success', 'Email and WhatsApp settings saved.');
   res.redirect('/admin/settings');
 });
 router.post('/settings/test-notification', requirePerm('settings.manage'), async (req, res) => {
@@ -186,7 +220,7 @@ router.post('/holidays', requirePerm('settings.manage'), (req, res) => {
     ins.run(staffId, local, clean(req.body.reason, 200));
     d.setDate(d.getDate() + 1); n++;
   }
-  const clash = db.prepare(`SELECT COUNT(*) n FROM appointments WHERE date BETWEEN ? AND ? AND status IN ('pending','confirmed') ${staffId ? 'AND staff_id = ' + staffId : ''}`).get(date, to).n;
+  const clash = db.prepare(`SELECT COUNT(*) n FROM appointments WHERE date BETWEEN ? AND ? AND status IN ('pending','confirmed') AND patient_id NOT IN (SELECT id FROM patients WHERE is_archived = 1) ${staffId ? 'AND staff_id = ' + staffId : ''}`).get(date, to).n;
   audit(req, 'holiday.create', 'staff_leave', null, { date, to, staffId });
   req.flash(clash ? 'error' : 'success', clash ? `Saved. Note: ${clash} existing appointment(s) fall on these dates – reschedule them from the Schedule.` : 'Saved.');
   res.redirect('/admin/holidays');
@@ -203,7 +237,7 @@ router.get('/logs/notifications', requirePerm('notifications.view'), (req, res) 
   const total = db.prepare(`SELECT COUNT(*) n FROM notifications ${status ? 'WHERE status = ?' : ''}`).get(...(status ? [status] : [])).n;
   const pg = paginate(total, req.query.page, 50);
   const rows = db.prepare(`SELECT n.*, p.full_name, a.ref FROM notifications n LEFT JOIN patients p ON p.id = n.patient_id LEFT JOIN appointments a ON a.id = n.appointment_id
-    ${status ? 'WHERE n.status = ?' : ''} ORDER BY n.id DESC LIMIT ? OFFSET ?`).all(...(status ? [status] : []), pg.per, pg.offset);
+    WHERE (n.patient_id IS NULL OR p.is_archived = 0)${status ? ' AND n.status = ?' : ''} ORDER BY n.id DESC LIMIT ? OFFSET ?`).all(...(status ? [status] : []), pg.per, pg.offset);
   res.render('admin/notifications', { title: 'Message delivery log', rows, pg, status });
 });
 router.get('/logs/audit', requirePerm('audit.view'), (req, res) => {

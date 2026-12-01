@@ -176,18 +176,18 @@ test('admin: phone booking, clinical note, invoice + payment, void rules', async
   // invoice from appointment
   r = await c.get(`/admin/invoices/new?appointment=${apptId}`);
   assert.equal(r.status, 200);
-  r = await c.raw('POST', '/admin/invoices/new', { _csrf: c.csrfFrom(r.text), patient_id: String(pid), appointment_id: String(apptId), item_service: '2', item_description: 'Sports rehab session', item_qty: '2', item_price: '1500', discount: '500', pay_amount: '1000', pay_method: 'esewa', pay_reference: 'TXN123' });
+  r = await c.raw('POST', '/admin/invoices/new', { _csrf: c.csrfFrom(r.text), patient_id: String(pid), appointment_id: String(apptId), item_service: '2', item_description: 'Sports rehab session', item_qty: '2', item_price: '1500', discount_pct: '10', pay_amount: '1000', pay_method: 'esewa', pay_reference: 'TXN123' });
   assert.equal(r.status, 302, r.text.slice(0, 300));
   const invId = Number(r.location.split('/').pop());
   let inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(invId);
-  assert.equal(inv.total, 2500); assert.equal(inv.amount_paid, 1000); assert.equal(inv.status, 'partial');
+  assert.equal(inv.total, 2700); assert.equal(inv.amount_paid, 1000); assert.equal(inv.status, 'partial');
   assert.match(inv.invoice_no, /^PS-\d{6}-00001$/);
   // overpay rejected
   let page = await c.get(`/admin/invoices/${invId}`);
   r = await c.raw('POST', `/admin/invoices/${invId}/pay`, { _csrf: c.csrfFrom(page.text), amount: '99999', method: 'cash' });
   assert.match((await c.get(r.location)).text, /exceeds the balance/);
   page = await c.get(`/admin/invoices/${invId}`);
-  await c.raw('POST', `/admin/invoices/${invId}/pay`, { _csrf: c.csrfFrom(page.text), amount: '1500', method: 'cash' });
+  await c.raw('POST', `/admin/invoices/${invId}/pay`, { _csrf: c.csrfFrom(page.text), amount: '1700', method: 'cash' });
   inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(invId);
   assert.equal(inv.status, 'paid');
   // void blocked when payments exist

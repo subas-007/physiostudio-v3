@@ -137,7 +137,7 @@ router.post('/login/2fa', mfaLimiter, (req, res) => {
   const id = req.session.pendingUserId;
   if (!id || Date.now() - (req.session.pendingAt || 0) > 5 * 60 * 1000) { req.flash('error', 'Verification timed out. Please sign in again.'); return res.redirect('/login'); }
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-  const secret = user && sec.readTotpSecret(user.totp_secret);
+  const secret = user && sec.readSecret(user.totp_secret);
   if (user && !secret) {
     audit(req, 'auth.2fa_unreadable', 'user', id);
     return res.status(503).render('auth/2fa', { title: 'Two-factor verification', error: 'Two-factor cannot be checked for this account. Ask an administrator to reset two-factor.' });
@@ -181,7 +181,7 @@ router.post('/register', registerLimiter, (req, res) => {
     const uid = db.prepare("INSERT INTO users(email, phone, full_name, password_hash, role) VALUES (?,?,?,?, 'patient')").run(f.email, f.phone, f.full_name, sec.hashPassword(pw)).lastInsertRowid;
     // Link to an existing patient record (same name + phone, not yet linked) or create a new one.
     const digits = f.phone.replace(/\D/g, '').slice(-10);
-    const existing = db.prepare("SELECT id FROM patients WHERE user_id IS NULL AND lower(full_name)=lower(?) AND substr(replace(replace(replace(phone,'+',''),'-',''),' ',''), -10) = ?").get(f.full_name, digits);
+    const existing = db.prepare("SELECT id FROM patients WHERE user_id IS NULL AND is_archived = 0 AND lower(full_name)=lower(?) AND substr(replace(replace(replace(phone,'+',''),'-',''),' ',''), -10) = ?").get(f.full_name, digits);
     if (existing) db.prepare("UPDATE patients SET user_id=?, email=COALESCE(email, ?), consent_communication=?, updated_at=datetime('now','localtime') WHERE id=?").run(uid, f.email, req.body.consent_communication ? 1 : 0, existing.id);
     else createPatient({ ...f, user_id: uid, consent_treatment: 1, consent_communication: !!req.body.consent_communication });
     return db.prepare('SELECT * FROM users WHERE id = ?').get(uid);

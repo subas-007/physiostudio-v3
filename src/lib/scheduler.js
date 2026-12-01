@@ -13,7 +13,7 @@ async function runReminders(now = new Date()) {
   try {
     if (getSetting('reminders_enabled', '1') !== '1') return sent;
     const rows = db.prepare(`SELECT id, date, start_time, reminder_24h_sent, reminder_2h_sent FROM appointments
-      WHERE status IN ('confirmed','pending') AND date BETWEEN date(?, '-1 day') AND date(?, '+2 day')
+      WHERE status IN ('confirmed','pending') AND patient_id NOT IN (SELECT id FROM patients WHERE is_archived = 1) AND date BETWEEN date(?, '-1 day') AND date(?, '+2 day')
         AND (reminder_24h_sent = 0 OR reminder_2h_sent = 0)`).all(localDate(now), localDate(now));
     for (const a of rows) {
       const mins = (new Date(`${a.date}T${a.start_time}:00`) - now) / 60000;
